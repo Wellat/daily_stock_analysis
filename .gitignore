@@ -48,6 +48,9 @@ env/
 # IDE
 .idea/
 .vscode/
+.trae/
+.codegraph/
+.zcode/
 *.swp
 *.swo
 *~
