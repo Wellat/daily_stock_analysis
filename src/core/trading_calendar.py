@@ -37,6 +37,58 @@ except ImportError:
         "Run: pip install exchange-calendars"
     )
 
+# XSHG 2027 日历补丁（幂等）：
+# exchange-calendars 4.13.4 的 XSHG 预置休市日只到 2026 年，bound_max 停在
+# 2026-12-31，2027 年日期查询会越界并触发 is_market_open fail-open。这里把 2027 年
+# 上交所休市日并入 precomputed_holidays 并把 bound_max 提到 2027-12-31；
+# 上游补齐后（bound_max 已 >= 2027-12-31）直接跳过，保持幂等。
+_XSHG_2027_HOLIDAYS = (
+    "2027-01-01",
+    "2027-02-05",
+    "2027-02-08",
+    "2027-02-09",
+    "2027-02-10",
+    "2027-02-11",
+    "2027-02-12",
+    "2027-04-05",
+    "2027-05-03",
+    "2027-05-04",
+    "2027-05-05",
+    "2027-06-09",
+    "2027-09-15",
+    "2027-10-01",
+    "2027-10-04",
+    "2027-10-05",
+    "2027-10-06",
+    "2027-10-07",
+)
+_XSHG_2027_BOUND_MAX = pd.Timestamp("2027-12-31")
+
+
+def _patch_xshg_2027_calendar() -> None:
+    """把 2027 年上交所休市日并入 XSHG 日历并抬高 bound_max（幂等）。"""
+    from exchange_calendars.calendar_utils import global_calendar_dispatcher
+    from exchange_calendars.exchange_calendar_xshg import XSHGExchangeCalendar
+
+    if pd.Timestamp(XSHGExchangeCalendar.bound_max()) >= _XSHG_2027_BOUND_MAX:
+        return
+
+    merged_holidays = pd.DatetimeIndex(
+        XSHGExchangeCalendar.precomputed_holidays()
+    ).union(pd.DatetimeIndex(pd.to_datetime(list(_XSHG_2027_HOLIDAYS))))
+    XSHGExchangeCalendar.precomputed_holidays = classmethod(
+        lambda cls: merged_holidays
+    )
+    XSHGExchangeCalendar.bound_max = classmethod(lambda cls: _XSHG_2027_BOUND_MAX)
+    # 已缓存的 XSHG 实例仍持有旧休市日，丢弃后由下一次 get_calendar 按补丁重建。
+    # 不能用 global_calendar_dispatcher.clear_calendars()：它会连同 calendar
+    # factories / aliases 一起清空，导致所有市场日历都取不到。
+    global_calendar_dispatcher._factory_output_cache.pop("XSHG", None)
+
+
+if _XCALS_AVAILABLE:
+    _patch_xshg_2027_calendar()
+
 # Market -> exchange code (exchange-calendars)
 MARKET_EXCHANGE = {"cn": "XSHG", "hk": "XHKG", "us": "XNYS", "jp": "XTKS", "kr": "XKRX", "tw": "XTAI"}
 
