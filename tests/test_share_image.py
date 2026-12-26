@@ -2,14 +2,18 @@
 
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from src.share_image import (
+    DEFAULT_XIAOHONGSHU_HANDLE,
+    DEFAULT_XIAOHONGSHU_QR_PATH,
     PROJECT_DISPLAY_NAME,
     PROJECT_REPOSITORY,
     ShareImageBranding,
     build_share_image_html,
+    share_image_branding_from_config,
 )
 
 XIAOHONGSHU_HANDLE = "@示例账号"
@@ -41,8 +45,8 @@ def test_stock_share_image_uses_configured_xiaohongshu_branding():
     assert PROJECT_REPOSITORY in html
     assert "小红书二维码" in html
     assert PROJECT_DISPLAY_NAME in html
-    assert XIAOHONGSHU_HANDLE in html
-    assert f"<b>小红书</b> {XIAOHONGSHU_HANDLE} · ID 123456" in html
+    assert f"<b>小红书</b>{XIAOHONGSHU_HANDLE}" in html
+    assert "123456" not in html
     assert 'href="https://example.com/xiaohongshu"' in html
     assert "2026-07-31" in html
     assert html.count("<h1>") == 1
@@ -57,6 +61,109 @@ def test_stock_share_image_omits_unconfigured_social_account():
     assert 'class="qr-card' not in html
     assert "小红书" not in html
     assert 'class="footer-brand full"' in html
+
+
+def test_runtime_branding_defaults_to_bundled_xiaohongshu_qr():
+    branding = share_image_branding_from_config(object())
+
+    assert branding.xiaohongshu_handle == DEFAULT_XIAOHONGSHU_HANDLE
+    assert branding.xiaohongshu_id == ""
+    assert branding.xiaohongshu_qr_path == DEFAULT_XIAOHONGSHU_QR_PATH
+    html = build_share_image_html(
+        "# 贵州茅台 600519 分析报告\n\n## 核心判断\n\n- 趋势偏多\n",
+        generated_on=date(2026, 7, 31),
+        branding=branding,
+    )
+
+    assert html.count('class="qr-frame"') == 1
+    assert html.count("data:image/jpeg;base64,") == 1
+    assert f"<b>小红书</b>{DEFAULT_XIAOHONGSHU_HANDLE}" in html
+    assert " ID " not in html
+
+
+def test_runtime_branding_does_not_mix_default_qr_with_custom_identity():
+    branding = share_image_branding_from_config(
+        SimpleNamespace(
+            share_image_xiaohongshu_url="https://example.com/custom",
+            share_image_xiaohongshu_handle="@自定义账号",
+            share_image_xiaohongshu_id="custom-id",
+        )
+    )
+
+    assert branding.xiaohongshu_id == "custom-id"
+    assert branding.xiaohongshu_qr_path == ""
+
+    html = build_share_image_html(
+        "# 贵州茅台 600519 分析报告\n\n## 核心判断\n\n- 趋势偏多\n",
+        generated_on=date(2026, 7, 31),
+        branding=branding,
+    )
+
+    assert "<b>小红书</b>@自定义账号" in html
+    assert "custom-id" not in html
+    assert "data:image/jpeg;base64," not in html
+    assert DEFAULT_XIAOHONGSHU_HANDLE not in html
+
+
+def test_runtime_branding_does_not_mix_default_pair_with_custom_handle_or_url():
+    branding = share_image_branding_from_config(
+        SimpleNamespace(
+            share_image_xiaohongshu_url="https://example.com/custom",
+            share_image_xiaohongshu_handle="@自定义账号",
+        )
+    )
+
+    assert branding.xiaohongshu_handle == "@自定义账号"
+    assert branding.xiaohongshu_id == ""
+    assert branding.xiaohongshu_qr_path == ""
+
+    html = build_share_image_html(
+        "# 贵州茅台 600519 分析报告\n\n## 核心判断\n\n- 趋势偏多\n",
+        generated_on=date(2026, 7, 31),
+        branding=branding,
+    )
+
+    assert "@自定义账号" in html
+    assert 'href="https://example.com/custom"' in html
+    assert "data:image/jpeg;base64," not in html
+    assert DEFAULT_XIAOHONGSHU_HANDLE not in html
+
+
+def test_runtime_branding_does_not_mix_default_handle_with_custom_qr():
+    branding = share_image_branding_from_config(
+        SimpleNamespace(
+            share_image_xiaohongshu_qr_path=str(
+                Path(__file__).parents[1] / "src" / "assets" / "share_image" / "xiaohongshu_qr.jpg"
+            ),
+        )
+    )
+
+    assert branding.xiaohongshu_id == ""
+    assert branding.xiaohongshu_qr_path
+
+    html = build_share_image_html(
+        "# 贵州茅台 600519 分析报告\n\n## 核心判断\n\n- 趋势偏多\n",
+        generated_on=date(2026, 7, 31),
+        branding=branding,
+    )
+
+    assert html.count("data:image/jpeg;base64,") == 1
+    assert DEFAULT_XIAOHONGSHU_HANDLE not in html
+
+
+def test_runtime_branding_treats_whitespace_only_values_as_unconfigured():
+    branding = share_image_branding_from_config(
+        SimpleNamespace(
+            share_image_xiaohongshu_url="  ",
+            share_image_xiaohongshu_handle="  ",
+            share_image_xiaohongshu_id="  ",
+            share_image_xiaohongshu_qr_path="  ",
+        )
+    )
+
+    assert branding.xiaohongshu_handle == DEFAULT_XIAOHONGSHU_HANDLE
+    assert branding.xiaohongshu_id == ""
+    assert branding.xiaohongshu_qr_path == DEFAULT_XIAOHONGSHU_QR_PATH
 
 
 def test_stock_share_image_does_not_link_unsafe_social_url():
@@ -130,6 +237,7 @@ def test_stock_share_image_prefers_structured_json_and_compacts_trade_points():
     assert "置信度 中" in html
     assert 'class="metric red"><span>涨跌</span><strong>+2.29%</strong>' in html
     assert "等待企稳" in html
+    assert "261%~298%" in html
     assert "确认买入" in html
     assert "确认买入</span><strong>55.13" in html
     assert "47.47" in html
@@ -419,6 +527,51 @@ def test_market_share_image_uses_payload_color_scheme_for_sector_rankings():
     assert '<strong class="red">-0.35%</strong>' in html
     assert '<strong class="red">-0.20%</strong>' in html
     assert ".ranking-row.lagging strong{color:#0a9c58}" not in html
+
+
+def test_market_share_image_prefers_labelled_sampled_themes_over_industries():
+    note = "东方财富板块异动样本，按涨跌幅排序。"
+    html = build_share_image_html(
+        "## 2026-12-02 A股大盘复盘\n\n### 三、板块主线\n\n"
+        f"口径：{note}\n\n"
+        "| 排名 | 概念板块 | 涨跌幅 |\n| --- | --- | --- |\n"
+        "| 1 | CXO | -2.10% |\n",
+        structured_payload={
+            "kind": "market_review",
+            "sectors": {"top": [{"name": "建筑安装业", "change_pct": 9.81}]},
+            "concepts": {"bottom": [
+                {"name": "CXO", "change_pct": -2.1, "source": "eastmoney_board_movers_sample"}
+            ]},
+        },
+    )
+
+    assert html.count(note) == 1
+    assert '<div class="ranking-row lagging"><b>01</b><span>CXO</span>' in html
+    assert "建筑安装业" not in html
+
+
+def test_market_share_image_restores_industries_for_invalid_saved_themes():
+    broad_theme = {"name": "融资融券", "change_pct": 5.0}
+    html = build_share_image_html(
+        "## A股大盘复盘\n\n### 三、板块主线\n\n"
+        "#### Lagging Concepts\n\n| Rank | Sector | Change |\n| --- | --- | --- |\n| 1 | 融资融券 | -5.00% |\n\n"
+        "### 指数结构\n\n保留这段指数说明。\n",
+        structured_payload={
+            "version": 1,
+            "kind": "market_review",
+            "sectors": {"top": [{"name": "半导体", "change_pct": 2.0}]},
+            "concepts": {
+                "top": [broad_theme],
+                "bottom": [broad_theme, {"name": "玻璃基板", "change_pct": 1.0}],
+            },
+        },
+    )
+
+    assert "半导体" in html
+    assert "融资融券" not in html
+    assert "玻璃基板" not in html
+    assert '<section class="report-fallback">' in html
+    assert "保留这段指数说明。" in html
 
 
 def test_market_share_image_merges_partial_structured_sectors_with_markdown_fallback():
@@ -713,6 +866,34 @@ def test_market_share_image_preserves_report_color_scheme_from_index_markers():
 
     assert '<strong class="red">+0.80%</strong>' in html
     assert 'class="metric red"><span>上涨</span>' in html
+
+
+def test_generic_share_image_wraps_long_preformatted_lines_and_urls_in_fallback():
+    html = build_share_image_html(
+        """# 完整报告
+
+## 原始链接
+
+https://example.com/this-is-a-very-long-url-with-no-natural-breakpoints/abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ
+
+## 调试片段
+
+```text
+TRACEBACK_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz_TRACEBACK_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz
+```
+""",
+        generated_on=date(2026, 8, 1),
+    )
+
+    assert 'class="poster dashboard"' in html
+    assert '<section class="report-fallback">' in html
+    assert "<pre>" in html
+    assert "<code>" in html
+    assert ".report-content{overflow-wrap:anywhere}" in html
+    assert ".report-content h1,.report-content h2,.report-content h3{color:#153d78;overflow-wrap:anywhere;word-break:break-word}" in html
+    assert ".report-content p,.report-content li,.report-content th,.report-content td,.report-content blockquote,.report-content a{overflow-wrap:anywhere;word-break:break-word}" in html
+    assert ".report-content pre{max-width:100%;" in html
+    assert "white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word" in html
 
 
 def test_real_single_stock_shape_uses_h2_title_score_and_sniper_contract():
@@ -1832,3 +2013,60 @@ def test_desktop_backend_build_scripts_bundle_share_image_assets():
     for relative_path in ("scripts/build-backend.ps1", "scripts/build-backend-macos.sh"):
         content = (root / relative_path).read_text(encoding="utf-8")
         assert "src/assets/share_image" in content
+
+
+def test_share_image_declares_supported_cjk_fonts_and_docker_installs_them():
+    html = build_share_image_html(
+        "# 贵州茅台 600519 分析报告\n\n## 核心判断\n\n- 趋势偏多\n",
+        generated_on=date(2026, 8, 24),
+    )
+
+    assert 'html[lang="zh-CN"] body' in html
+    assert '"Noto Sans CJK SC"' in html
+    assert 'html[lang="ko"] body' in html
+    assert '"Noto Sans CJK KR"' in html
+
+    dockerfile = (
+        Path(__file__).resolve().parents[1] / "docker" / "Dockerfile"
+    ).read_text(encoding="utf-8")
+    assert "fonts-noto-cjk \\" in dockerfile
+
+
+def test_japanese_stock_share_image_uses_english_report_cjk_fallback():
+    html = build_share_image_html(
+        "# トヨタ自動車 7203.T Analysis Report\n\n## Core Conclusion\n\n- Bullish trend.\n",
+        generated_on=date(2026, 8, 24),
+        structured_payload={
+            "code": "7203.T",
+            "name": "トヨタ自動車",
+            "report_language": "en",
+        },
+    )
+
+    assert 'class="poster stock"' in html
+    assert '<html lang="en">' in html
+    assert '"Segoe UI", "Noto Sans CJK SC", "Noto Sans CJK KR"' in html
+    assert '"Noto Sans CJK SC"' in html
+    assert "トヨタ自動車" in html
+
+
+def test_japanese_market_share_image_uses_korean_report_font_contract():
+    html = build_share_image_html(
+        "# 日股市场复盘\n\n## 主要指数\n\n- 日経平均株価上涨。\n",
+        generated_on=date(2026, 8, 24),
+        structured_payload={
+            "kind": "market_review",
+            "region": "jp",
+            "report_language": "ko",
+            "title": "일본 시장 리뷰",
+            "indices": [
+                {"name": "日経平均株価", "current": 42123.45, "change_pct": 0.8},
+            ],
+        },
+    )
+
+    assert 'class="poster market"' in html
+    assert '<html lang="ko">' in html
+    assert 'html[lang="ko"] body' in html
+    assert '"Noto Sans CJK KR"' in html
+    assert "日経平均株価" in html
